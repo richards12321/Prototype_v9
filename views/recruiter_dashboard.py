@@ -146,6 +146,11 @@ def render() -> None:
     st.subheader("Candidates")
     table_rows = []
     for _, row in filtered.iterrows():
+        typed_fallback_count = db.count_layer3_typed_fallback(row["candidate_id"])
+        if typed_fallback_count > 0:
+            typed_fallback_cell = f"🛠 {typed_fallback_count}/4"
+        else:
+            typed_fallback_cell = "-"
         table_rows.append({
             "Name": row["full_name"],
             "Email": row["email"],
@@ -155,11 +160,12 @@ def render() -> None:
             "Layer 3": round(float(row["layer3_score"] or 0), 1),
             "Overall": round(float(row["overall_score"] or 0), 1),
             "Possible AI use": _format_ai_flags(row.to_dict()),
+            "L3 typed fallback": typed_fallback_cell,
             "Top Fit": "✓" if row["top_fit"] == 1 else "-",
         })
     display_df = pd.DataFrame(table_rows, columns=[
         "Name", "Email", "Completed", "Layer 1", "Layer 2", "Layer 3",
-        "Overall", "Possible AI use", "Top Fit",
+        "Overall", "Possible AI use", "L3 typed fallback", "Top Fit",
     ])
 
     st.dataframe(
@@ -376,6 +382,25 @@ def _render_deep_dive(candidate_id: str) -> None:
                 return f"🚩 {seconds:.1f}s (long pause — possible AI)"
             return f"{seconds:.1f}s"
 
+        # Top-level typed-fallback callout: if the candidate hit the
+        # "technical issues with recording" button on one or more
+        # competencies, surface it once at the top of the L3 section
+        # so the recruiter doesn't have to scan every competency row
+        # to spot it. Per-competency detail still shows in the headers
+        # below.
+        typed_rows = [r for r in l3_rows if int(r.get("typed_fallback_used") or 0)]
+        if typed_rows:
+            comp_labels = ", ".join(
+                f"Q{r['competency_order']} ({r['competency_name']})"
+                for r in typed_rows
+            )
+            st.warning(
+                f"🛠 **Typed-answer fallback used on {len(typed_rows)} of "
+                f"{len(l3_rows)} questions** — the candidate reported "
+                f"technical issues with recording and typed their answer "
+                f"on: {comp_labels}."
+            )
+
         for r in l3_rows:
             header = (
                 f"**Competency {r['competency_order']}: "
@@ -383,6 +408,8 @@ def _render_deep_dive(candidate_id: str) -> None:
             )
             if r.get("scripted_flag"):
                 header += "  🚩 *flagged: possibly scripted*"
+            if int(r.get("typed_fallback_used") or 0):
+                header += "  🛠 *typed-answer fallback used*"
             st.markdown(header)
 
             score = r.get("competency_score")

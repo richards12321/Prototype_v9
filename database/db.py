@@ -107,6 +107,7 @@ def _migrate_layer3_results(conn: sqlite3.Connection) -> None:
     additions = [
         ("main_time_to_record_seconds", "REAL"),
         ("followup_time_to_record_seconds", "REAL"),
+        ("typed_fallback_used", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for name, decl in additions:
         if name not in cols:
@@ -311,6 +312,7 @@ def save_layer3_result(
     rationale: str,
     main_time_to_record_seconds: float | None = None,
     followup_time_to_record_seconds: float | None = None,
+    typed_fallback_used: bool = False,
 ) -> None:
     with get_conn() as conn:
         conn.execute(
@@ -320,8 +322,9 @@ def save_layer3_result(
                 main_audio_duration_seconds, followup_bucket, followup_question,
                 followup_transcript, followup_audio_duration_seconds,
                 competency_score, scripted_flag, rationale,
-                main_time_to_record_seconds, followup_time_to_record_seconds)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                main_time_to_record_seconds, followup_time_to_record_seconds,
+                typed_fallback_used)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 candidate_id, competency_order, competency_id, competency_key,
                 competency_name, main_question, main_transcript,
@@ -329,6 +332,7 @@ def save_layer3_result(
                 followup_transcript, followup_audio_duration_seconds,
                 competency_score, 1 if scripted_flag else 0, rationale,
                 main_time_to_record_seconds, followup_time_to_record_seconds,
+                1 if typed_fallback_used else 0,
             ),
         )
 
@@ -348,6 +352,21 @@ def count_layer3_answered(candidate_id: str) -> int:
         row = conn.execute(
             "SELECT COUNT(*) AS c FROM layer3_results "
             "WHERE candidate_id = ? AND competency_score IS NOT NULL",
+            (candidate_id,),
+        ).fetchone()
+        return row["c"]
+
+
+def count_layer3_typed_fallback(candidate_id: str) -> int:
+    """How many L3 competencies the candidate completed using the typed-fallback escape.
+
+    Used by the recruiter dashboard to show a top-level flag without
+    having to scan each transcript row.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM layer3_results "
+            "WHERE candidate_id = ? AND typed_fallback_used = 1",
             (candidate_id,),
         ).fetchone()
         return row["c"]

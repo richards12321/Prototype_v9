@@ -75,6 +75,7 @@ def reset_candidate_state() -> None:
         "l3_transcribed_id_", "l3_main_transcript_",
         "l3_spoken_", "l3_speak_started_", "l3_deadline_",
         "l3_autoadvanced_", "l3_recording_", "l3_ttsdone_",
+        "l3_typed_mode_", "l3_typed_fallback_comp_",
         "l1_theme_started_at_", "l1_ai_flag_",
         "l2_ai_flag",
     ]

@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS layer3_results (
     rationale TEXT,
     main_time_to_record_seconds REAL,         -- seconds between question end and record click
     followup_time_to_record_seconds REAL,
+    typed_fallback_used INTEGER NOT NULL DEFAULT 0, -- 0/1: did candidate use the "technical issues" typed-answer escape on this competency (either main or follow-up)?
     FOREIGN KEY (candidate_id) REFERENCES candidates(candidate_id)
 );
 

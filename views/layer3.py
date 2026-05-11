@@ -240,7 +240,18 @@ def _render_question(comp: dict, phase: str, question_text: str) -> None:
 
     # --- Recording UI ---
     if not st.session_state.get(transcript_shown_key):
-        if MIC_AVAILABLE:
+        # Typed-fallback toggle: the candidate clicks the "Technical
+        # issues" button to switch this exchange into typed mode. Once
+        # engaged we hide the recorder entirely (committing to typed
+        # mode for this exchange) so they're not split between two
+        # input methods. We also persist a per-competency flag for the
+        # recruiter dashboard — set on either the main or follow-up
+        # phase, it flags the whole competency row.
+        typed_mode_key = f"l3_typed_mode_{comp_idx}_{phase}"
+        comp_typed_flag_key = f"l3_typed_fallback_comp_{comp_idx}"
+        typed_mode = bool(st.session_state.get(typed_mode_key, False))
+
+        if MIC_AVAILABLE and not typed_mode:
             st.markdown(f"**Record your answer** (up to {ANSWER_WINDOW_SECONDS}s):")
             audio_input_kwargs = {
                 "key": f"mic_{comp_idx}_{phase}",
@@ -300,31 +311,75 @@ def _render_question(comp: dict, phase: str, question_text: str) -> None:
                         except Exception as e:
                             st.error(
                                 f"Transcription failed: {type(e).__name__} — {e}\n\n"
-                                "Type your answer below as a fallback. "
-                                "If this keeps happening, check the Streamlit logs "
-                                "for the underlying Azure error."
+                                "If recording isn't working, use the "
+                                "**Technical issues with recording** button "
+                                "below to type your answer instead."
                             )
 
-        with st.expander("Or type your answer instead"):
+        # Typed-fallback entry point. Hidden by default; the candidate has
+        # to explicitly opt in by clicking the button, which makes "I'm
+        # typing because the mic is broken" an active choice that we can
+        # flag for the recruiter (vs. an inconspicuous fallback expander).
+        if not typed_mode:
+            st.markdown("")  # small spacer
+            if st.button(
+                "🛠 Technical issues with recording: Write my answer",
+                key=f"open_typed_{comp_idx}_{phase}",
+                help=(
+                    "Use this only if the microphone or transcription "
+                    "isn't working. The recruiter will see that you used "
+                    "the typed-answer option for this question."
+                ),
+            ):
+                st.session_state[typed_mode_key] = True
+                # Flag the competency: set on either main or follow-up
+                # phase, it marks the saved row when this competency is
+                # scored at the end of the follow-up.
+                st.session_state[comp_typed_flag_key] = True
+                st.rerun()
+        else:
+            st.warning(
+                "✍️ **Typed-answer mode** — the audio recorder is "
+                "disabled for this question. Your recruiter will see "
+                "that you reported technical issues with recording."
+            )
             typed = st.text_area(
                 "Type your answer",
                 key=f"typed_{comp_idx}_{phase}",
                 height=180,
             )
-            if st.button("Submit typed answer", key=f"submit_typed_{comp_idx}_{phase}"):
-                if typed.strip():
-                    # Same first-attempt-only capture as the audio path.
-                    if st.session_state.get(time_to_record_key) is None:
-                        speak_finished_at = st.session_state.get(speak_finished_at_key)
-                        if speak_finished_at is not None:
-                            st.session_state[time_to_record_key] = max(
-                                0.0, time.time() - speak_finished_at
-                            )
-                    st.session_state[transcript_key] = typed.strip()
-                    st.session_state[transcript_shown_key] = True
+            tc1, tc2 = st.columns([1, 1])
+            with tc1:
+                if st.button(
+                    "Submit typed answer",
+                    type="primary",
+                    key=f"submit_typed_{comp_idx}_{phase}",
+                ):
+                    if typed.strip():
+                        # Same first-attempt-only capture as the audio path.
+                        if st.session_state.get(time_to_record_key) is None:
+                            speak_finished_at = st.session_state.get(speak_finished_at_key)
+                            if speak_finished_at is not None:
+                                st.session_state[time_to_record_key] = max(
+                                    0.0, time.time() - speak_finished_at
+                                )
+                        st.session_state[transcript_key] = typed.strip()
+                        st.session_state[transcript_shown_key] = True
+                        st.rerun()
+                    else:
+                        st.warning("Please enter an answer first.")
+            with tc2:
+                # Escape hatch back to the recorder in case they clicked
+                # the button by mistake. Doesn't unset the flag — clicking
+                # the technical-issues button is itself the signal we
+                # want to capture, even if they didn't end up using it.
+                if st.button(
+                    "Back to recording",
+                    key=f"close_typed_{comp_idx}_{phase}",
+                    help="Go back to the audio recorder.",
+                ):
+                    st.session_state[typed_mode_key] = False
                     st.rerun()
-                else:
-                    st.warning("Please enter an answer first.")
 
         # Escape hatch: candidate can move on early if they truly have
         # nothing to add. Submits an empty answer for this exchange.
@@ -403,6 +458,14 @@ def _advance_after_answer(comp: dict, phase: str, transcript: str) -> None:
     main_dur = min(120.0, len(main_transcript.split()) / 2.5) if main_transcript else 0.0
     fu_dur = min(120.0, len(transcript.split()) / 2.5) if transcript else 0.0
 
+    # Did the candidate hit the "technical issues with recording" button
+    # on either the main or follow-up phase of this competency? We OR
+    # the two phases together so a single row on the recruiter side
+    # reflects "they typed at some point during this competency".
+    typed_fallback_used = bool(
+        st.session_state.get(f"l3_typed_fallback_comp_{comp_idx}", False)
+    )
+
     db.save_layer3_result(
         candidate_id=st.session_state.candidate_id,
         competency_order=comp_idx + 1,
@@ -421,6 +484,7 @@ def _advance_after_answer(comp: dict, phase: str, transcript: str) -> None:
         rationale=result["rationale"],
         main_time_to_record_seconds=main_ttr,
         followup_time_to_record_seconds=followup_ttr,
+        typed_fallback_used=typed_fallback_used,
     )
 
     st.session_state.l3_answer_scores.append({
